@@ -302,3 +302,85 @@ class TestElementAttrMapping:
             if name.startswith("QUAD:IN10:511")
         }
         assert quad_pvs == {"QUAD:IN10:511:BCTRL"}
+
+
+class TestSlicing:
+    def element_names(self, model):
+        return [element.name for element in model.simulator.segment.elements]
+
+    def test_whole_lattice_by_default(self, segment):
+        model = build_cheetah_model(CheetahModelSpec(lattice=segment), energy=1e8)
+
+        assert self.element_names(model) == ["Q1", "D1", "PR1"]
+
+    def test_start_and_end_are_kept_by_default(self, segment):
+        model = build_cheetah_model(
+            CheetahModelSpec(lattice=segment),
+            energy=1e8,
+            start_element="D1",
+            end_element="PR1",
+        )
+
+        assert self.element_names(model) == ["D1", "PR1"]
+        # Only elements in the slice get variables.
+        assert "QUAD:IN10:511:BCTRL" not in model.supported_variables
+        assert "OTRS:IN10:571:Image:ArrayData" in model.supported_variables
+
+    def test_modes_drop_start_and_end(self, segment):
+        model = build_cheetah_model(
+            CheetahModelSpec(lattice=segment),
+            energy=1e8,
+            start_element="Q1",
+            end_element="PR1",
+            start_mode="end",
+            end_mode="beginning",
+        )
+
+        assert self.element_names(model) == ["D1"]
+
+    def test_only_end_element(self, segment):
+        model = build_cheetah_model(
+            CheetahModelSpec(lattice=segment), energy=1e8, end_element="D1"
+        )
+
+        assert self.element_names(model) == ["Q1", "D1"]
+
+    def test_rebuild_from_sliced_lattice(self, segment, tmp_path):
+        # A GPSR checkpoint saves the sliced lattice together with the slicing
+        # arguments, so rebuilding slices an already-sliced lattice.
+        slicing = {"start_element": "D1", "end_element": "PR1"}
+        model = build_cheetah_model(
+            CheetahModelSpec(lattice=segment), energy=1e8, **slicing
+        )
+        path = tmp_path / "sliced.json"
+        model.simulator.segment.to_lattice_json(str(path))
+
+        rebuilt = build_cheetah_model(
+            CheetahModelSpec(lattice=str(path)), energy=1e8, **slicing
+        )
+
+        assert self.element_names(rebuilt) == ["D1", "PR1"]
+
+    def test_unknown_element_raises(self, segment):
+        with pytest.raises(ValueError, match="NOPE"):
+            build_cheetah_model(
+                CheetahModelSpec(lattice=segment), energy=1e8, start_element="NOPE"
+            )
+
+    def test_start_after_end_raises(self, segment):
+        with pytest.raises(ValueError, match="No elements"):
+            build_cheetah_model(
+                CheetahModelSpec(lattice=segment),
+                energy=1e8,
+                start_element="PR1",
+                end_element="Q1",
+            )
+
+    def test_invalid_mode_raises(self, segment):
+        with pytest.raises(ValueError, match="start_mode"):
+            build_cheetah_model(
+                CheetahModelSpec(lattice=segment),
+                energy=1e8,
+                start_element="Q1",
+                start_mode="middle",
+            )

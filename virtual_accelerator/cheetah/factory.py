@@ -179,6 +179,33 @@ def _resolve_segment(spec: CheetahModelSpec, dtype):
     )
 
 
+def _slice_segment(segment, start_element, end_element, start_mode, end_mode):
+    """Return the part of ``segment`` between ``start_element`` and ``end_element``.
+
+    The modes mean the same as in the Bmad factory: ``start_mode="end"`` drops
+    the start element, ``end_mode="beginning"`` drops the end element.
+    """
+    if start_mode not in ("beginning", "end"):
+        raise ValueError(
+            f"Invalid start_mode: {start_mode}. Must be 'beginning' or 'end'."
+        )
+    if end_mode not in ("beginning", "end"):
+        raise ValueError(f"Invalid end_mode: {end_mode}. Must be 'beginning' or 'end'.")
+
+    sliced = segment.subcell(
+        start=start_element,
+        end=end_element,
+        include_start=start_mode == "beginning",
+        include_end=end_mode == "end",
+    )
+    if not sliced.elements:
+        raise ValueError(
+            f"No elements between '{start_element}' and '{end_element}'. "
+            f"Check that the start element comes before the end element."
+        )
+    return sliced
+
+
 def load_profmon_config(filename: str) -> dict[str, dict[str, Any]]:
     """Load a profmon config shipped in ``virtual_accelerator/utils``.
 
@@ -267,6 +294,10 @@ def build_cheetah_model(
     initial_particle_group=None,
     element_attr_mapping: Mapping[str, Any] | None = None,
     dtype=None,
+    start_element: str | None = None,
+    end_element: str | None = None,
+    start_mode: str = "beginning",
+    end_mode: str = "end",
     **spec_fields,
 ):
     """Build a lattice-specific ``LUMECheetahModel`` from a shared implementation.
@@ -290,6 +321,24 @@ def build_cheetah_model(
         package's SLAC variable configuration.
     dtype : torch.dtype, optional
         Data type for the lattice elements. Defaults to Cheetah's own default.
+    start_element : str, optional
+        Name of the element where the model starts. Defaults to the first
+        element of the lattice. The incoming beam (or ``energy``) should
+        describe the beam at this element.
+    end_element : str, optional
+        Name of the element where the model ends. Defaults to the last element
+        of the lattice.
+    start_mode : str, optional
+        ``"beginning"`` (default) keeps ``start_element`` in the model;
+        ``"end"`` starts right after it.
+    end_mode : str, optional
+        ``"end"`` (default) keeps ``end_element`` in the model; ``"beginning"``
+        stops right before it.
+
+        Saving the sliced model's lattice and rebuilding from it with the same
+        arguments (as a GPSR checkpoint does) only works with the default
+        modes: the other modes remove the element the slice is cut at, so
+        the second build can't find it and raises.
     **spec_fields
         :class:`CheetahModelSpec` fields passed individually, in place of
         ``spec`` -- e.g. ``build_cheetah_model(lattice=..., energy=...)``. Lets
@@ -336,6 +385,11 @@ def build_cheetah_model(
     from virtual_accelerator.cheetah.variables import get_variables_from_segment
 
     segment = _resolve_segment(spec, dtype)
+
+    if start_element is not None or end_element is not None:
+        segment = _slice_segment(
+            segment, start_element, end_element, start_mode, end_mode
+        )
 
     profmon_config = (
         load_profmon_config(spec.profmon_config_filename)
